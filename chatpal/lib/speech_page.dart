@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:chatpal/home_page.dart';
+import 'package:chatpal/settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:google_nav_bar/google_nav_bar.dart';
 import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -15,25 +19,34 @@ class SpeechPage extends StatefulWidget {
 
 class _SpeechPageState extends State<SpeechPage> {
   late stt.SpeechToText _speech;
+  late FlutterTts _flutterTts;
   bool _isListening = false;
+  bool _isSending = false;
   String _lastWords = '';
   String _assistantReply = '';
-  bool _isSending = false;
 
   @override
   void initState() {
     super.initState();
     _speech = stt.SpeechToText();
-    // ignore: avoid_print
-    print('SpeechPage initState');
+    _flutterTts = FlutterTts();
+
+    // Configure TTS
+    _flutterTts.setLanguage("en-US");
+    _flutterTts.setSpeechRate(0.5);
+    _flutterTts.setVolume(1.0);
+    _flutterTts.setPitch(1.0);
   }
 
   Future<void> _listen() async {
+    // Stop TTS if it’s speaking (avoid overlap)
+
     if (!_isListening) {
       bool available = await _speech.initialize(
         onStatus: (val) => setState(() {}),
         onError: (val) => setState(() {}),
       );
+
       if (available) {
         setState(() => _isListening = true);
         _speech.listen(
@@ -45,7 +58,7 @@ class _SpeechPageState extends State<SpeechPage> {
     } else {
       setState(() => _isListening = false);
       await _speech.stop();
-      // When the user stops listening, send the transcription to the assistant.
+
       if (_lastWords.trim().isNotEmpty) {
         await _sendToAssistant(_lastWords.trim());
       }
@@ -58,9 +71,6 @@ class _SpeechPageState extends State<SpeechPage> {
       _assistantReply = '';
     });
 
-    // ignore: avoid_print
-    print('Sending to Gemini: $userText');
-
     try {
       final geminiKey = dotenv.env['GEMINI_API_KEY'] ?? '';
       if (geminiKey.isEmpty) {
@@ -72,11 +82,10 @@ class _SpeechPageState extends State<SpeechPage> {
         return;
       }
 
-      // Use GEMINI_API_URL if provided, otherwise default to the Google Generative endpoint.
       final geminiUrl =
           dotenv.env['GEMINI_API_URL'] ??
           'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-      // Google generative API accepts API keys as query param `key` for simple usage.
+
       final uri = Uri.parse(
         geminiUrl,
       ).replace(queryParameters: {'key': geminiKey});
@@ -86,128 +95,73 @@ class _SpeechPageState extends State<SpeechPage> {
           {
             'role': 'user',
             'parts': [
-              {'text': userText},
+              {'text': 'Give a simple, step-by-step answer. Be concise and direct.\n\n$userText'},
             ],
           },
         ],
-        'generationConfig': {'maxOutputTokens': 1024, 'temperature': 0.7},
+        'generationConfig': {'maxOutputTokens': 2048, 'temperature': 0.5},
       });
 
-      // Add a timeout so the UI isn't stuck indefinitely.
-      // ignore: avoid_print
-      print('POST $uri');
-      http.Response resp;
-      try {
-        resp = await http
-            .post(
-              uri,
-              headers: {'Content-Type': 'application/json'},
-              body: body,
-            )
-            .timeout(const Duration(seconds: 15));
-      } on TimeoutException catch (te) {
-        // ignore: avoid_print
-        print('Request timed out: $te');
-        setState(() {
-          _assistantReply =
-              'Request timed out (15s). Please check network connectivity.';
-          _isSending = false;
-        });
-        return;
-      } on SocketException catch (se) {
-        // ignore: avoid_print
-        print('Socket error: $se');
-        setState(() {
-          _assistantReply = 'Network error: $se';
-          _isSending = false;
-        });
-        return;
-      }
+      // Send request
+      final resp = await http
+          .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
+          .timeout(const Duration(seconds: 20));
 
-      // Debug log the response status and body
-      // ignore: avoid_print
       print('Gemini response status: ${resp.statusCode}');
-      // ignore: avoid_print
       print('Gemini response body: ${resp.body}');
 
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         String reply = '';
 
-        if (data is Map) {
-          // Shape 1: candidates: [{ content: { parts: [{ text: '...' }] } }]
-          if (data['candidates'] is List && data['candidates'].isNotEmpty) {
-            final cand = data['candidates'][0];
-            if (cand is Map) {
-              final content = cand['content'];
-
-              // Case: content is Map -> parts: [{text: ...}]
-              if (content is Map &&
-                  content['parts'] is List &&
-                  content['parts'].isNotEmpty) {
-                final part = content['parts'][0];
-                if (part is Map && part['text'] is String) {
-                  reply = part['text'];
-                }
-              }
-              // Case: content is List -> [{text: ...}]
-              else if (content is List && content.isNotEmpty) {
-                final first = content[0];
-                if (first is Map && first['text'] is String) {
-                  reply = first['text'];
-                }
-              }
-              // Fallback: text directly inside candidate
-              else if (cand['text'] is String) {
-                reply = cand['text'];
-              }
-            }
-          }
-
-          // Shape 2: output -> [{content: [{text: '...'}]}]
-          if (reply.isEmpty &&
-              data['output'] is List &&
-              data['output'].isNotEmpty) {
-            final out0 = data['output'][0];
-            if (out0 is Map &&
-                out0['content'] is List &&
-                out0['content'].isNotEmpty) {
-              final c0 = out0['content'][0];
-              if (c0 is Map && c0['text'] is String) {
-                reply = c0['text'];
-              }
-            }
-          }
+        if (data['candidates'] != null &&
+            data['candidates'].isNotEmpty &&
+            data['candidates'][0]['content']?['parts'] != null) {
+          reply = data['candidates'][0]['content']['parts'][0]['text'] ?? '';
         }
 
         setState(() {
           _assistantReply = reply.trim().isNotEmpty
               ? reply.trim()
               : '(No response from assistant)';
+          _isSending = false;
         });
-      } else {
-        try {
-          final errorData = jsonDecode(resp.body);
-          final errorMessage = errorData['message'] ?? resp.body;
 
-          setState(() {
-            _assistantReply = 'Error ${resp.statusCode}: $errorMessage';
-          });
-        } catch (e) {
-          // If the body isn’t valid JSON
-          setState(() {
-            _assistantReply = 'Error ${resp.statusCode}: ${resp.body}';
-          });
+        // ✅ Use TTS after UI updates — safe and awaited
+        if (_assistantReply.isNotEmpty) {
+          await _flutterTts.speak(_assistantReply);
         }
+      } else {
+        final errorMessage = _tryGetErrorMessage(resp.body);
+        setState(() {
+          _assistantReply = 'Error ${resp.statusCode}: $errorMessage';
+          _isSending = false;
+        });
       }
+    } on TimeoutException {
+      setState(() {
+        _assistantReply = 'Request timed out. Please try again.';
+        _isSending = false;
+      });
+    } on SocketException {
+      setState(() {
+        _assistantReply = 'Network error. Please check your connection.';
+        _isSending = false;
+      });
     } catch (e) {
       setState(() {
         _assistantReply = 'Request failed: $e';
-      });
-    } finally {
-      setState(() {
         _isSending = false;
       });
+    }
+  }
+
+  String _tryGetErrorMessage(String body) {
+    try {
+      final json = jsonDecode(body);
+      return json['message'] ?? body;
+    } catch (_) {
+      return body;
     }
   }
 
@@ -255,7 +209,7 @@ class _SpeechPageState extends State<SpeechPage> {
                 ),
               const SizedBox(height: 24),
               AnimatedScale(
-                scale: _isListening ? 1.2 : 1.0, // Pulsing size change
+                scale: _isListening ? 1.2 : 1.0,
                 duration: const Duration(milliseconds: 500),
                 curve: Curves.easeInOut,
                 child: GestureDetector(
@@ -273,7 +227,6 @@ class _SpeechPageState extends State<SpeechPage> {
                               : Colors.lightBlueAccent.withOpacity(0.3),
                           Colors.white,
                         ],
-                        center: Alignment.center,
                         radius: 0.8,
                       ),
                       boxShadow: [
@@ -301,32 +254,46 @@ class _SpeechPageState extends State<SpeechPage> {
         ),
       ),
 
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: 0, // 1 = mic (center item)
-        selectedItemColor: Colors.deepPurple,
-        unselectedItemColor: Colors.grey,
-        showUnselectedLabels: true,
-        onTap: (index) {
-          // Handle navigation here
-          if (index == 0) {
-            // Go to Home
-          } else if (index == 1) {
-            // Already on Voice
-          } else if (index == 2) {
-            // Go to Settings
-          }
-        },
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.local_phone),
-            label: 'Report',
+      // Optional taskbar at bottom
+      bottomNavigationBar: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: Container(
+          child: GNav(
+            gap: 8,
+            selectedIndex: 1, // Set this to 0 for Home page
+            onTabChange: (index) {
+              if (index == 0) {
+                // Already here
+                Navigator.pushReplacement(
+                  context,
+                  PageRouteBuilder(
+                    pageBuilder: (context, animation1, animation2) =>
+                        const HomePage(),
+                    transitionDuration: Duration.zero,
+                    reverseTransitionDuration: Duration.zero,
+                  ),
+                );
+              } else if (index == 1) {
+                // Already here
+              } else if (index == 2) {
+                Navigator.pushReplacement(
+                  context,
+                  PageRouteBuilder(
+                    pageBuilder: (context, animation1, animation2) =>
+                        const SettingsPage(),
+                    transitionDuration: Duration.zero,
+                    reverseTransitionDuration: Duration.zero,
+                  ),
+                );
+              }
+            },
+            tabs: const [
+              GButton(icon: Icons.home, text: 'Home'),
+              GButton(icon: Icons.mic, text: 'Speak'),
+              GButton(icon: Icons.settings, text: 'Settings'),
+            ],
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.account_circle),
-            label: 'Account',
-          ),
-        ],
+        ),
       ),
     );
   }
