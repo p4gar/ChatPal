@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'speech_page.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'login_page.dart';
+import 'firebase_options.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -9,6 +11,9 @@ Future<void> main() async {
   // quick debug trace
   // ignore: avoid_print
   print('dotenv loaded: ' + (dotenv.env['GEMINI_API_KEY'] ?? 'NO_KEY'));
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(const MyApp());
 }
 
@@ -24,7 +29,8 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
         useMaterial3: true,
       ),
-      home: const SpeechPage(),
+      home: const LoginPage(),
     );
   }
 }
+

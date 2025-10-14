@@ -260,7 +260,7 @@ class _SpeechPageState extends State<SpeechPage> {
         child: Container(
           child: GNav(
             gap: 8,
-            selectedIndex: 1, // Set this to 0 for Home page
+            selectedIndex: 1, 
             onTabChange: (index) {
               if (index == 0) {
                 // Already here

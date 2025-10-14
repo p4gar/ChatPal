@@ -157,7 +157,7 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Container(
           child: GNav(
             gap: 8,
-            selectedIndex: 0, // Set this to 0 for Home page
+            selectedIndex: 2, 
             onTabChange: (index) {
               if (index == 0) {
                 Navigator.pushReplacement(

@@ -75,7 +75,7 @@ class _HomePageState extends State<HomePage> {
         child: Container(
           child: GNav(
             gap: 8,
-            selectedIndex: 0, // Set this to 0 for Home page
+            selectedIndex: 0, 
             onTabChange: (index) {
               if (index == 0) {
                 // Already here
