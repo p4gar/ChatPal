@@ -1,7 +1,11 @@
+import 'package:chatpal/home_page.dart';
+import 'user_data.dart';
+import 'complete_profile_page.dart';
+import 'notification_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'otp_verification_page.dart';
-import 'speech_page.dart'; // your main feature page
+import 'package:intl_phone_field/intl_phone_field.dart';
+
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -11,47 +15,100 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final _phoneController = TextEditingController();
+  String _completePhoneNumber = '';
   bool _isLoading = false;
   String _errorMessage = '';
 
-  Future<void> _sendOTP() async {
+  String _generatedOTP = '';
+  String _enteredOTP = '';
+  bool _otpSent = false;
+
+  void _sendOTP() {
+    if (_completePhoneNumber.isEmpty) {
+      setState(() => _errorMessage = "Please enter a valid phone number");
+      return;
+    }
     setState(() {
-      _isLoading = true;
       _errorMessage = '';
+      _isLoading = true;
     });
+    // Generate a random 6-digit OTP
+    _generatedOTP = (100000 + (DateTime.now().millisecondsSinceEpoch % 900000)).toString();
+    _otpSent = true;
+    _isLoading = false;
+    // Send OTP via notification
+    NotificationService().showOTPNotification(_generatedOTP);
+  }
 
-    await FirebaseAuth.instance.verifyPhoneNumber(
-      phoneNumber: _phoneController.text.trim(),
-      verificationCompleted: (PhoneAuthCredential credential) async {
-        // Auto verification
-        await FirebaseAuth.instance.signInWithCredential(credential);
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const SpeechPage()),
-        );
-      },
-      verificationFailed: (FirebaseAuthException e) {
-        setState(() => _errorMessage = e.message ?? "Verification failed");
-      },
-      codeSent: (String verificationId, int? resendToken) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => OTPVerificationPage(verificationId: verificationId),
-          ),
-        );
-      },
-      codeAutoRetrievalTimeout: (String verificationId) {},
-    );
+  Future<void> _verifyOTP() async {
+    if (_enteredOTP == _generatedOTP) {
+      // Store phone number on successful login
+      UserData().phoneNumber = _completePhoneNumber;
+      // Check if user exists in Firestore
+      try {
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(_completePhoneNumber)
+            .get();
 
-    setState(() => _isLoading = false);
+        if (userDoc.exists) {
+          // Existing user: go to home
+          if (!mounted) return;
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (_) => const HomePage()),
+          );
+        } else {
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(_completePhoneNumber)
+              .collection('settings')
+              .doc('preferences')
+              .set({
+            'font_size': 16,
+            'enable_voice_guidance': false,
+            'enable_caregiver_mode': false,
+            'trusted_contact_1': '',
+            'trusted_contact_2': '',
+            'enable_cyber_safety_alerts': false,
+          });
+          // New user: go to CompleteProfilePage
+          if (!mounted) return;
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CompleteProfilePage(phoneNumber: _completePhoneNumber),
+            ),
+          );
+        }
+      } on FirebaseException catch (fe) {
+        // Handle Firestore permission errors specifically
+        setState(() {
+          if (fe.code == 'permission-denied') {
+            _errorMessage =
+                'Insufficient permissions to access user data.\nPlease check your Firestore rules or authenticate the user.';
+          } else {
+            _errorMessage = 'Firestore error: ${fe.message}';
+          }
+        });
+      } catch (e) {
+        setState(() {
+          _errorMessage = 'Unexpected error: $e';
+        });
+      }
+    } else {
+      setState(() {
+        _errorMessage = "Invalid OTP. Please try again.";
+      });
+    }
   }
 
   void _continueAsGuest() {
+    // Clear user data for guest
+    UserData().phoneNumber = null;
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(builder: (_) => const SpeechPage()),
+      MaterialPageRoute(builder: (_) => const HomePage()),
     );
   }
 
@@ -69,27 +126,57 @@ class _LoginPageState extends State<LoginPage> {
                   style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 30),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
+
+                // Phone Input with Country Picker
+                IntlPhoneField(
                   decoration: const InputDecoration(
-                    labelText: "Phone number",
-                    hintText: "+60XXXXXXXXX",
+                    labelText: "Phone Number",
+                    border: OutlineInputBorder(),
                   ),
+                  initialCountryCode: "MY", // Default to Malaysia
+                  onChanged: (phone) {
+                    _completePhoneNumber = phone.completeNumber;
+                  },
                 ),
-                const SizedBox(height: 20),
+
+                const SizedBox(height: 10),
                 if (_errorMessage.isNotEmpty)
                   Text(_errorMessage, style: const TextStyle(color: Colors.red)),
                 const SizedBox(height: 10),
                 _isLoading
                     ? const CircularProgressIndicator()
-                    : ElevatedButton(
-                        onPressed: _sendOTP,
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 50),
-                        ),
-                        child: const Text("Send OTP"),
-                      ),
+                    : !_otpSent
+                        ? ElevatedButton(
+                            onPressed: _sendOTP,
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+                              minimumSize: const Size(200, 45),
+                            ),
+                            child: const Text("Send OTP"),
+                          )
+                        : Column(
+                            children: [
+                              TextField(
+                                decoration: const InputDecoration(
+                                  labelText: "Enter OTP",
+                                  border: OutlineInputBorder(),
+                                ),
+                                keyboardType: TextInputType.number,
+                                onChanged: (value) {
+                                  _enteredOTP = value;
+                                },
+                              ),
+                              const SizedBox(height: 10),
+                              ElevatedButton(
+                                onPressed: _verifyOTP,
+                                style: ElevatedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+                                  minimumSize: const Size(200, 45),
+                                ),
+                                child: const Text("Verify OTP"),
+                              ),
+                            ],
+                          ),
                 const SizedBox(height: 30),
                 const Divider(thickness: 1),
                 const SizedBox(height: 10),
