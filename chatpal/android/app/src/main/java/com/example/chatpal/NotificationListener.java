@@ -3,7 +3,9 @@ package com.example.chatpal;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;  
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcelable;
@@ -26,12 +28,13 @@ public class NotificationListener extends NotificationListenerService {
     private static final String SCAM_NOTIFICATION_CHANNEL = "scam_alerts";
     private static final int SCAM_WARNING_NOTIFICATION_ID = 9999;
     private long lastScamAlertTime = 0;
-    private static final long ALERT_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes cooldown for notifications
+    private static final long ALERT_COOLDOWN_MS = 1 * 60 * 1000; // 1 minutes cooldown for notifications
 
     @Override
     public void onCreate() {
         super.onCreate();
         loadScamKeywords();
+        
     }
 
     /**
@@ -84,6 +87,27 @@ public class NotificationListener extends NotificationListenerService {
                     manager.createNotificationChannel(channel);
                 }
             }
+            // Trusted contact phone number (from SharedPreferences or hardcoded for now)
+            android.content.SharedPreferences prefs = getSharedPreferences(
+                    "FlutterSharedPreferences",
+                    Context.MODE_PRIVATE);
+            String trustedPhone = prefs.getString("flutter.trusted_contact_1", null);
+            Log.d("ChatPal", "🔥 Trusted contact read from SharedPreferences: " + trustedPhone);
+            // Fallback to default if not set
+            if (trustedPhone == null || trustedPhone.isEmpty()) {
+                trustedPhone = "+60123456789"; // fallback
+            }
+
+            // Create intent for the action button
+            Intent actionIntent = new Intent(this, NotifyContactReceiver.class);
+            actionIntent.putExtra("message", originalMessage);
+            actionIntent.putExtra("trustedPhone", trustedPhone);
+
+            PendingIntent pendingAction = PendingIntent.getBroadcast(
+                    this,
+                    0,
+                    actionIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
             // Build the warning notification
             NotificationCompat.Builder builder = new NotificationCompat.Builder(this, SCAM_NOTIFICATION_CHANNEL)
@@ -99,7 +123,8 @@ public class NotificationListener extends NotificationListenerService {
                     .setAutoCancel(true)
                     .setVibrate(new long[] { 0, 500, 250, 500 })
                     .setLights(0xFFFF0000, 500, 500)
-                    .setSound(android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI);
+                    .setSound(android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI)
+                    .addAction(android.R.drawable.ic_menu_send, "Notify Trusted Contact", pendingAction);
 
             // For Android 4.1+
             builder.setFullScreenIntent(null, true);
@@ -177,16 +202,16 @@ public class NotificationListener extends NotificationListenerService {
 
             // Check for scam keywords
             String fullNotificationText = (title != null ? title.toString() : "") + " " + message;
-            Log.d("ChatPal", "📋 Full text to scan: " + fullNotificationText);
-            Log.d("ChatPal", "📊 Total keywords loaded: " + (scamKeywords != null ? scamKeywords.size() : 0));
+            Log.d("ChatPal", " Full text to scan: " + fullNotificationText);
+            Log.d("ChatPal", " Total keywords loaded: " + (scamKeywords != null ? scamKeywords.size() : 0));
 
             if (scamKeywords != null && containsScamKeywords(fullNotificationText)) {
-                Log.w("ChatPal", "⚠️ SCAM DETECTED in notification from " + pkg);
+                Log.w("ChatPal", " SCAM DETECTED in notification from " + pkg);
 
                 if (shouldTriggerAlert()) {
                     sendScamWarningNotification(message);
                 } else {
-                    Log.d("ChatPal", "🚫 Alert suppressed (cooldown active)");
+                    Log.d("ChatPal", " Alert suppressed (cooldown active)");
                 }
 
             } else {
@@ -202,8 +227,6 @@ public class NotificationListener extends NotificationListenerService {
     public void onListenerConnected() {
         Log.d("ChatPal", "Notification Listener connected!");
     }
-
-    
 
     /**
      * Check if a notification should trigger an alert based on cooldown

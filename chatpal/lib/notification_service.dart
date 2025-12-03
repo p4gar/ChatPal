@@ -1,5 +1,9 @@
+import 'package:chatpal/user_data.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -18,7 +22,9 @@ class NotificationService {
     _localNotifications = FlutterLocalNotificationsPlugin();
 
     // Android initialization
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings(
+      '@mipmap/ic_launcher',
+    );
 
     // iOS initialization
     const iosSettings = DarwinInitializationSettings(
@@ -122,6 +128,55 @@ class NotificationService {
       notificationDetails,
       payload: payload,
     );
+  }
+
+  static Future<String?> getTrustedContact() async {
+    try {
+      print("🔍 Starting getTrustedContact...");
+
+      final uid = UserData().phoneNumber;
+      if (uid == null) {
+        print("❌ No user logged in");
+        return null;
+      }
+      print("✓ User ID: $uid");
+
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('settings')
+          .doc('preferences')
+          .get();
+
+      if (!doc.exists) {
+        print("❌ Document does not exist in Firestore");
+        return null;
+      }
+      print("✓ Document exists");
+
+      final phone = doc.data()?['trusted_contact_1'];
+
+      if (phone == null) {
+        print("❌ No trusted_contact_1 field found");
+        return null;
+      }
+
+      print("✓ Found phone: $phone");
+
+      // Save to SharedPreferences for native Android access
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('trusted_contact_1', phone);
+      print("✓ Saved trusted contact to SharedPreferences: $phone");
+
+      // Verify it was saved
+      final saved = prefs.getString('trusted_contact_1');
+      print("✓ Verification - Retrieved: $saved");
+
+      return phone;
+    } catch (e) {
+      print("❌ Error fetching trusted contact: $e");
+      return null;
+    }
   }
 
   /// Get FCM token

@@ -33,7 +33,8 @@ class _LoginPageState extends State<LoginPage> {
       _isLoading = true;
     });
     // Generate a random 6-digit OTP
-    _generatedOTP = (100000 + (DateTime.now().millisecondsSinceEpoch % 900000)).toString();
+    _generatedOTP = (100000 + (DateTime.now().millisecondsSinceEpoch % 900000))
+        .toString();
     _otpSent = true;
     _isLoading = false;
     // Send OTP via notification
@@ -53,6 +54,8 @@ class _LoginPageState extends State<LoginPage> {
 
         if (userDoc.exists) {
           // Existing user: go to home
+          await NotificationService.getTrustedContact();
+          print("✓ App initialized with trusted contact");
           if (!mounted) return;
           Navigator.pushReplacement(
             context,
@@ -65,19 +68,20 @@ class _LoginPageState extends State<LoginPage> {
               .collection('settings')
               .doc('preferences')
               .set({
-            'font_size': 16,
-            'enable_voice_guidance': false,
-            'enable_caregiver_mode': false,
-            'trusted_contact_1': '',
-            'trusted_contact_2': '',
-            'enable_cyber_safety_alerts': false,
-          });
+                'font_size': 16,
+                'enable_voice_guidance': false,
+                'enable_caregiver_mode': false,
+                'trusted_contact_1': '',
+                'trusted_contact_2': '',
+                'enable_cyber_safety_alerts': false,
+              });
           // New user: go to CompleteProfilePage
           if (!mounted) return;
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
-              builder: (_) => CompleteProfilePage(phoneNumber: _completePhoneNumber),
+              builder: (_) =>
+                  CompleteProfilePage(phoneNumber: _completePhoneNumber),
             ),
           );
         }
@@ -141,42 +145,51 @@ class _LoginPageState extends State<LoginPage> {
 
                 const SizedBox(height: 10),
                 if (_errorMessage.isNotEmpty)
-                  Text(_errorMessage, style: const TextStyle(color: Colors.red)),
+                  Text(
+                    _errorMessage,
+                    style: const TextStyle(color: Colors.red),
+                  ),
                 const SizedBox(height: 10),
                 _isLoading
                     ? const CircularProgressIndicator()
                     : !_otpSent
-                        ? ElevatedButton(
-                            onPressed: _sendOTP,
+                    ? ElevatedButton(
+                        onPressed: _sendOTP,
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 32,
+                            vertical: 12,
+                          ),
+                          minimumSize: const Size(200, 45),
+                        ),
+                        child: const Text("Send OTP"),
+                      )
+                    : Column(
+                        children: [
+                          TextField(
+                            decoration: const InputDecoration(
+                              labelText: "Enter OTP",
+                              border: OutlineInputBorder(),
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (value) {
+                              _enteredOTP = value;
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          ElevatedButton(
+                            onPressed: _verifyOTP,
                             style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 32,
+                                vertical: 12,
+                              ),
                               minimumSize: const Size(200, 45),
                             ),
-                            child: const Text("Send OTP"),
-                          )
-                        : Column(
-                            children: [
-                              TextField(
-                                decoration: const InputDecoration(
-                                  labelText: "Enter OTP",
-                                  border: OutlineInputBorder(),
-                                ),
-                                keyboardType: TextInputType.number,
-                                onChanged: (value) {
-                                  _enteredOTP = value;
-                                },
-                              ),
-                              const SizedBox(height: 10),
-                              ElevatedButton(
-                                onPressed: _verifyOTP,
-                                style: ElevatedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
-                                  minimumSize: const Size(200, 45),
-                                ),
-                                child: const Text("Verify OTP"),
-                              ),
-                            ],
+                            child: const Text("Verify OTP"),
                           ),
+                        ],
+                      ),
                 const SizedBox(height: 30),
                 const Divider(thickness: 1),
                 const SizedBox(height: 10),
